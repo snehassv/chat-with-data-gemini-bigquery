@@ -1,283 +1,184 @@
-import json
-import os
-from typing import Any
+"""Streamlit web app for "Chat with Your Data".
+
+Run with:
+    streamlit run streamlit_app.py
+"""
 
 import pandas as pd
 import streamlit as st
-from dotenv import load_dotenv
-from google.cloud import bigquery
-from google import genai
 
-load_dotenv()
-
-MODEL_API_KEY = os.getenv("MODEL_API_KEY")
-MODEL_NAME = os.getenv("MODEL_NAME")
-BQ_PROJECT_ID = os.getenv("BQ_PROJECT_ID")
-TABLE_NAME = os.getenv("TABLE_NAME")
-
-if not MODEL_API_KEY:
-    raise ValueError("Missing MODEL_API_KEY in .env")
-
-if not TABLE_NAME:
-    raise ValueError("Missing TABLE_NAME in .env")
-
-client = genai.Client(api_key=MODEL_API_KEY)
-bq_client = bigquery.Client(project=BQ_PROJECT_ID)
-
-def fix_sql(user_question: str, schema: str, failed_sql: str, error_message: str) -> str:
-    prompt = f"""
-You are an expert data analyst fixing BigQuery SQL.
-
-The user question was:
-{user_question}
-
-The available schema is:
-{schema}
-
-The previous SQL failed:
-{failed_sql}
-
-BigQuery returned this error:
-{error_message}
-
-Instructions:
-1. Fix the SQL based on the error.
-2. Return ONLY valid BigQuery SQL.
-3. Do NOT include markdown fences.
-4. Do NOT explain anything.
-5. Use ONLY the table and columns in the provided schema.
-6. Always fully qualify the table name as `{TABLE_NAME}`.
-7. Do not generate INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE, or MERGE.
-
-Return the corrected SQL only.
-""".strip()
-
-    response = client.models.generate_content(
-        model=MODEL_NAME,
-        contents=prompt
-    )
-    return clean_sql(response.text)
-
-def clean_sql(sql: str) -> str:
-    return sql.replace("```sql", "").replace("```", "").strip()
-
-
-def get_table_schema(table_name: str) -> str:
-    table = bq_client.get_table(table_name)
-    lines = [f"Table: {table_name}", "", "Columns:"]
-    for field in table.schema:
-        lines.append(f"- {field.name} ({field.field_type})")
-    return "\n".join(lines)
-
-def fix_sql(user_question: str, schema: str, failed_sql: str, error_message: str) -> str:
-    prompt = f"""
-You are an expert data analyst fixing BigQuery SQL.
-
-The user question was:
-{user_question}
-
-The available schema is:
-{schema}
-
-The previous SQL failed:
-{failed_sql}
-
-BigQuery returned this error:
-{error_message}
-
-Instructions:
-1. Fix the SQL based on the error.
-2. Return ONLY valid BigQuery SQL.
-3. Do NOT include markdown fences.
-4. Do NOT explain anything.
-5. Use ONLY the table and columns in the provided schema.
-6. Always fully qualify the table name as `{TABLE_NAME}`.
-7. Do not generate INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE, or MERGE.
-
-Return the corrected SQL only.
-""".strip()
-
-    response = client.models.generate_content(
-        model=MODEL_NAME,
-        contents=prompt
-    )
-    return clean_sql(response.text)
-
-def should_retry_bq_error(error_message: str) -> bool:
-    msg = error_message.lower()
-
-    non_retryable_patterns = [
-        "access denied",
-        "permission",
-        "not authorized",
-        "quota exceeded",
-        "billing",
-        "credentials",
-        "authentication",
-        "not found: dataset",
-    ]
-
-    for pattern in non_retryable_patterns:
-        if pattern in msg:
-            return False
-
-    return True
-
-def generate_sql(user_question: str, schema: str) -> str:
-    prompt = f"""
-You are an expert data analyst writing BigQuery SQL.
-
-Use ONLY the table and columns provided below.
-
-{schema}
-
-Rules:
-1. Return ONLY valid BigQuery SQL.
-2. Do NOT include markdown fences.
-3. Do NOT explain anything.
-4. Use ONLY the columns listed above.
-5. Always fully qualify the table name as `{TABLE_NAME}`. Make sure you include "`" for the table name.
-6. Limit results to 100 rows unless the question asks for a single aggregate.
-7. If the question is ambiguous, make the most reasonable assumption.
-8. If the question mentions age group, create age buckets using CASE.
-9. If the question defines a metric like engagement score, calculate it explicitly.
-10. If the question asks for top N, use ROW_NUMBER() or RANK() and filter correctly.
-11. If churned is boolean or categorical, convert it safely using CASE instead of direct CAST.
-
-User question:
-{user_question}
-""".strip()
-
-    response = client.models.generate_content(
-        model=MODEL_NAME,
-        contents=prompt
-    )
-    return clean_sql(response.text)
-
-def execute_with_retries(user_question: str, schema: str, max_attempts: int = 4):
-    sql = generate_sql(user_question, schema)
-    attempts_log = []
-    last_error = None
-
-    for attempt in range(1, max_attempts + 1):
-        try:
-            validate_sql(sql)
-            results = run_query(sql)
-            attempts_log.append({
-                "attempt": attempt,
-                "sql": sql,
-                "status": "success",
-                "error": None
-            })
-            return sql, results, attempts_log
-
-        except Exception as e:
-            error_message = str(e)
-            last_error = error_message
-            attempts_log.append({
-                "attempt": attempt,
-                "sql": sql,
-                "status": "failed",
-                "error": error_message
-            })
-
-            if attempt == max_attempts or not should_retry_bq_error(error_message):
-                break
-
-            sql = fix_sql(user_question, schema, sql, error_message)
-
-    raise RuntimeError(
-        f"Query failed after {max_attempts} attempts. Last error: {last_error}\n"
-        f"Attempts log: {attempts_log}"
-    )
-
-def validate_sql(sql: str) -> None:
-    forbidden = ["INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "TRUNCATE", "MERGE"]
-    upper_sql = sql.upper()
-
-    for word in forbidden:
-        if word in upper_sql:
-            raise ValueError(f"Unsafe SQL detected: {word}")
-
-    if TABLE_NAME not in sql:
-        raise ValueError("SQL does not reference the expected table.")
-
-
-def run_query(sql: str) -> list[dict[str, Any]]:
-    query_job = bq_client.query(sql)
-    rows = query_job.result()
-    return [dict(row.items()) for row in rows]
-
-
-def summarize_results(user_question: str, results: list[dict[str, Any]]) -> str:
-    prompt = f"""
-You are a helpful data assistant.
-
-A user asked:
-{user_question}
-
-The SQL query returned this JSON result:
-{json.dumps(results[:20], default=str)}
-
-Write a concise, clear answer in plain English.
-If the result is empty, say no matching data was found.
-""".strip()
-
-    response = client.models.generate_content(
-        model=MODEL_NAME,
-        contents=prompt
-    )
-
-    return response.text.strip()
-
+from chat_engine import ChatEngine, QueryFailedError, Settings, Turn, format_bytes, pick_chart
 
 st.set_page_config(page_title="Chat with Your Data", layout="wide")
 
-st.title("Chat with Your Data")
-st.write("Ask natural language questions about your Netflix user behavior dataset.")
+EXAMPLE_QUESTIONS = [
+    "For each country, find the top 3 genres by number of users.",
+    "What is the churn rate for each subscription type?",
+    "Which primary device has the highest average completion rate?",
+    "What is the churn rate for each age group?",
+]
 
-question = st.text_area(
-    "Enter your question",
-    placeholder="Example: For each country, find the top 3 genres by total watch duration."
-)
 
-if st.button("Run Query"):
-    if not question.strip():
-        st.warning("Please enter a question.")
+@st.cache_resource
+def get_engine() -> ChatEngine:
+    """Create the Gemini and BigQuery clients once per session."""
+    return ChatEngine(Settings.from_env())
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def get_schema(table_name: str) -> str:
+    """Cache the table schema for 10 minutes so each question is faster."""
+    del table_name  # only used as the cache key
+    return get_engine().get_table_schema()
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def get_columns(table_name: str):
+    """Column names and types for the sidebar."""
+    del table_name
+    return get_engine().list_columns()
+
+
+def show_attempts(attempts) -> None:
+    """Show each try, its SQL and any error."""
+    for attempt in attempts:
+        status = "worked" if attempt.succeeded else "failed"
+        st.markdown(f"**Attempt {attempt.number}: {status}**")
+        st.code(attempt.sql, language="sql")
+        if attempt.error:
+            st.error(attempt.error)
+
+
+def show_chart(df: pd.DataFrame, rows) -> None:
+    """Draw a bar or line chart when the shape of the results fits one."""
+    spec = pick_chart(rows)
+    if spec is None:
+        return
+    if spec.kind == "line":
+        st.line_chart(df, x=spec.x, y=spec.y, color=spec.color)
     else:
+        st.bar_chart(df, x=spec.x, y=spec.y, color=spec.color, stack=False)
+
+
+def show_answer(turn: dict) -> None:
+    """Render one assistant answer: summary, chart, table, stats and SQL."""
+    if turn.get("error"):
+        st.error(turn["error"])
+        with st.expander("What was tried"):
+            show_attempts(turn["attempts"])
+        return
+
+    result = turn["result"]
+    st.markdown(turn["summary"])
+
+    if result.rows:
+        df = pd.DataFrame(result.rows)
+        show_chart(df, result.rows)
+        st.dataframe(df, width="stretch", hide_index=True)
+        st.download_button(
+            "Download CSV",
+            df.to_csv(index=False).encode("utf-8"),
+            file_name="results.csv",
+            mime="text/csv",
+            key=f"csv-{turn['id']}",
+        )
+
+    tries = len(result.attempts)
+    st.caption(
+        f"{len(result.rows)} rows · scanned {format_bytes(result.bytes_processed)} · "
+        f"{result.seconds:.1f}s · {tries} attempt{'s' if tries > 1 else ''}"
+    )
+    with st.expander("Show generated SQL"):
+        st.code(result.sql, language="sql")
+        if tries > 1:
+            st.markdown("**Earlier attempts**")
+            show_attempts(result.attempts[:-1])
+
+
+def answer(engine: ChatEngine, question: str) -> dict:
+    """Run one question, using earlier answers so follow-ups work."""
+    history = [Turn(t["question"], t["result"].sql) for t in st.session_state.turns if t.get("result")]
+    turn = {"id": len(st.session_state.turns), "question": question}
+    try:
+        schema = get_schema(engine.table_name)
+        result = engine.answer_question(question, schema=schema, history=history)
+        turn["result"] = result
+        turn["summary"] = engine.summarize(question, result.rows, history)
+    except QueryFailedError as exc:
+        turn["error"] = str(exc)
+        turn["attempts"] = exc.attempts
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        # Show any setup or connection problem in the app instead of a stack trace.
+        turn["error"] = f"Something went wrong: {exc}"
+        turn["attempts"] = []
+    return turn
+
+
+def sidebar(engine: ChatEngine) -> None:
+    """Table info, example questions and a button to start over."""
+    with st.sidebar:
+        st.header("Your data")
+        st.caption(f"`{engine.table_name}`")
         try:
-            with st.spinner("Fetching schema..."):
-                schema = get_table_schema(TABLE_NAME)
+            columns = get_columns(engine.table_name)
+            st.dataframe(
+                pd.DataFrame(columns, columns=["column", "type", "description"])[["column", "type"]],
+                hide_index=True,
+                width="stretch",
+            )
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            st.warning(f"Could not read columns: {exc}")
 
-            with st.spinner("Generating and executing SQL..."):
-                sql, results, attempts_log  = execute_with_retries(question, schema, max_attempts=4)
+        st.header("Try asking")
+        for example in EXAMPLE_QUESTIONS:
+            if st.button(example, width="stretch"):
+                st.session_state.pending = example
 
-            st.subheader("Generated SQL")
-            st.code(sql, language="sql")
+        st.divider()
+        if st.button("Clear chat", width="stretch"):
+            st.session_state.turns = []
+            st.rerun()
 
-            with st.expander("Retry details"):
-                for entry in attempts_log:
-                    st.write(f"Attempt {entry['attempt']} - {entry['status']}")
-                    st.code(entry["sql"], language="sql")
-                    if entry["error"]:
-                        st.error(entry["error"])
 
-            validate_sql(sql)
+def main() -> None:
+    """Draw the chat and answer new questions."""
+    st.title("Chat with Your Data")
+    st.write("Ask a question in plain English. Gemini writes the SQL, BigQuery runs it, "
+             "and you get a short answer, a chart and the data. Ask follow-up questions "
+             "like *\"now only for India\"*.")
 
-            with st.spinner("Running query on BigQuery..."):
-                results = run_query(sql)
+    try:
+        engine = get_engine()
+    except ValueError as exc:  # missing settings in .env
+        st.error(str(exc))
+        st.stop()
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        # Usually Google Cloud login is missing; show how to fix it.
+        st.error(
+            f"Could not connect to Google Cloud: {exc}\n\n"
+            "Run `gcloud auth application-default login` and restart the app."
+        )
+        st.stop()
 
-            st.subheader("Query Results")
-            if results:
-                st.dataframe(pd.DataFrame(results))
-            else:
-                st.info("No matching data found.")
+    st.session_state.setdefault("turns", [])
+    sidebar(engine)
 
-            with st.spinner("Summarizing results..."):
-                answer = summarize_results(question, results)
+    for turn in st.session_state.turns:
+        with st.chat_message("user"):
+            st.markdown(turn["question"])
+        with st.chat_message("assistant"):
+            show_answer(turn)
 
-            st.subheader("Summary")
-            st.write(answer)
+    question = st.chat_input("Ask a question about your data")
+    question = question or st.session_state.pop("pending", None)
+    if question:
+        with st.chat_message("user"):
+            st.markdown(question)
+        with st.chat_message("assistant"):
+            with st.spinner("Writing and running the SQL..."):
+                turn = answer(engine, question)
+            show_answer(turn)
+        st.session_state.turns.append(turn)
 
-        except Exception as e:
-            st.error(f"Error: {e}")
+
+main()
