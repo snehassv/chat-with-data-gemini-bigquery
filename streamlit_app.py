@@ -57,7 +57,7 @@ def show_chart(df: pd.DataFrame, rows) -> None:
     if spec.kind == "line":
         st.line_chart(df, x=spec.x, y=spec.y, color=spec.color)
     else:
-        st.bar_chart(df, x=spec.x, y=spec.y, color=spec.color, stack=False)
+        st.bar_chart(df, x=spec.x, y=spec.y, color=spec.color, stack=spec.stack, height=320)
 
 
 def show_answer(turn: dict) -> None:

@@ -150,6 +150,7 @@ class ChartSpec:
     x: str
     y: str
     color: Optional[str] = None
+    stack: bool = False  # stacked bars instead of side-by-side groups
 
 
 def clean_sql(text: str) -> str:
@@ -226,6 +227,8 @@ def rate_limit_wait_seconds(exc: Exception) -> Optional[float]:
         return 15.0
     if code != 429 and "RESOURCE_EXHAUSTED" not in message:
         return None
+    if "PerDay" in message:
+        return None  # the daily limit: waiting a minute will not help
     match = re.search(r"retry in ([0-9.]+)s", message, flags=re.IGNORECASE) or re.search(
         r"retryDelay'?\"?:\s*'?\"?([0-9.]+)s", message
     )
@@ -246,7 +249,9 @@ def pick_chart(rows: list[dict[str, Any]]) -> Optional[ChartSpec]:
 
     - dates + a number            -> line chart
     - a category + a number       -> bar chart
-    - two categories + a number   -> grouped bar chart (second category as color)
+    - two categories + a number   -> grouped bar chart (second category as color),
+      or stacked bars when most groups would have gaps (for example "top 3 genres
+      per country" out of 8 genres)
     """
     if not 2 <= len(rows) <= 60:
         return None
@@ -275,10 +280,15 @@ def pick_chart(rows: list[dict[str, Any]]) -> Optional[ChartSpec]:
     if not texts or len({r.get(texts[0]) for r in rows}) > 30:
         return None
 
-    color = None
+    color, stack = None, False
     if len(texts) > 1 and len({r.get(texts[1]) for r in rows}) <= 12:
         color = texts[1]
-    return ChartSpec(kind="bar", x=texts[0], y=numbers[0], color=color)
+        groups = len({r.get(texts[0]) for r in rows})
+        colors = len({r.get(color) for r in rows})
+        pairs = len({(r.get(texts[0]), r.get(color)) for r in rows})
+        # Side-by-side bars leave empty slots when each group has only some colors.
+        stack = pairs < 0.75 * groups * colors
+    return ChartSpec(kind="bar", x=texts[0], y=numbers[0], color=color, stack=stack)
 
 
 class ChatEngine:
@@ -310,6 +320,12 @@ class ChatEngine:
                 )
                 return (response.text or "").strip()
             except Exception as exc:  # pylint: disable=broad-exception-caught
+                if "PerDay" in str(exc):
+                    raise DailyLimitError(
+                        f"Gemini's daily free limit for {self.settings.model_name} is used up. "
+                        "It resets at midnight Pacific time. To keep going today, set "
+                        "MODEL_NAME in .env to another model."
+                    ) from exc
                 wait = rate_limit_wait_seconds(exc)
                 if wait is None or retry == RATE_LIMIT_RETRIES:
                     raise
@@ -509,6 +525,10 @@ The SQL query returned this JSON. {note}
 
 Write a short, clear answer in plain English. Lead with the main finding."""
         return self._ask_model(prompt)
+
+
+class DailyLimitError(RuntimeError):
+    """Raised when the Gemini daily request limit is used up; retrying today won't help."""
 
 
 class QueryFailedError(RuntimeError):

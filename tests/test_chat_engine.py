@@ -279,6 +279,17 @@ def test_chart_grouped_bar_and_rank_column_ignored():
     ]
     spec = pick_chart(rows)
     assert (spec.kind, spec.x, spec.y, spec.color) == ("bar", "country", "users", "favorite_genre")
+    assert spec.stack is False  # every country has every genre: side-by-side is fine
+
+
+def test_chart_stacks_when_groups_would_have_gaps():
+    genres = ["Drama", "Comedy", "Horror", "Action", "Sci-Fi", "Romance"]
+    rows = [
+        {"country": c, "favorite_genre": genres[(i + j) % 6], "users": 10 - j}
+        for i, c in enumerate(["India", "Brazil", "Japan", "Spain"]) for j in range(3)
+    ]
+    spec = pick_chart(rows)
+    assert spec.color == "favorite_genre" and spec.stack is True
 
 
 def test_chart_skips_text_column_with_one_value():
@@ -317,6 +328,23 @@ def test_rate_limit_wait_is_read_from_error():
     error = RateLimitError("429 RESOURCE_EXHAUSTED ... Please retry in 37.39s.")
     assert rate_limit_wait_seconds(error) == pytest.approx(38.39)
     assert rate_limit_wait_seconds(ValueError("bad request")) is None
+
+
+def test_daily_limit_stops_right_away():
+    engine = make_engine([], FakeBigQuery())
+    waits = []
+    engine.sleep = waits.append
+
+    def generate_content(model, contents):  # pylint: disable=unused-argument
+        raise RateLimitError(
+            "429 RESOURCE_EXHAUSTED quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier "
+            "Please retry in 20s."
+        )
+
+    engine.llm.models.generate_content = generate_content
+    with pytest.raises(Exception, match="daily free limit"):
+        engine.generate_sql("q", "schema")
+    assert not waits
 
 
 def test_model_busy_error_is_retried():
