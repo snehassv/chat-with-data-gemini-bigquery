@@ -1,0 +1,174 @@
+# Evaluation questions with hand-written reference SQL.
+# {table} is replaced with TABLE_NAME from your .env.
+# Add more cases here; every case is run by:  python -m evals.run_eval
+
+[[cases]]
+id = "user_count"
+question = "How many users are there?"
+sql = "SELECT COUNT(*) AS users FROM `{table}`"
+
+[[cases]]
+id = "users_by_country"
+question = "How many users are there in each country?"
+sql = "SELECT country, COUNT(*) AS users FROM `{table}` GROUP BY country"
+
+[[cases]]
+id = "top_country"
+question = "Which country has the most users? Return only that country and its user count."
+sql = """
+SELECT country, COUNT(*) AS users
+FROM `{table}`
+GROUP BY country
+ORDER BY users DESC
+LIMIT 1
+"""
+
+[[cases]]
+id = "genre_count"
+question = "How many different favorite genres are there?"
+sql = "SELECT COUNT(DISTINCT favorite_genre) AS genres FROM `{table}`"
+
+[[cases]]
+id = "most_popular_genre"
+question = "What is the most popular favorite genre overall? Return the genre and its number of users."
+sql = """
+SELECT favorite_genre, COUNT(*) AS users
+FROM `{table}`
+GROUP BY favorite_genre
+ORDER BY users DESC
+LIMIT 1
+"""
+
+[[cases]]
+id = "avg_watch_by_genre"
+question = "What is the average watch time in minutes for each favorite genre?"
+sql = """
+SELECT favorite_genre, ROUND(AVG(avg_watch_time_minutes), 1) AS avg_watch_minutes
+FROM `{table}`
+GROUP BY favorite_genre
+"""
+
+[[cases]]
+id = "top_genre_by_watch"
+question = "Which favorite genre has the highest average watch time? Return the genre and the average."
+sql = """
+SELECT favorite_genre, ROUND(AVG(avg_watch_time_minutes), 1) AS avg_watch_minutes
+FROM `{table}`
+GROUP BY favorite_genre
+ORDER BY avg_watch_minutes DESC
+LIMIT 1
+"""
+
+[[cases]]
+id = "avg_watch_by_country"
+question = "What is the average watch time in minutes in each country?"
+sql = """
+SELECT country, ROUND(AVG(avg_watch_time_minutes), 1) AS avg_watch_minutes
+FROM `{table}`
+GROUP BY country
+"""
+
+[[cases]]
+id = "countries_above_average"
+question = "Which countries have an average watch time above the overall average? Return the country and its average."
+sql = """
+WITH by_country AS (
+  SELECT country, AVG(avg_watch_time_minutes) AS avg_watch
+  FROM `{table}`
+  GROUP BY country
+)
+SELECT country, ROUND(avg_watch, 1) AS avg_watch_minutes
+FROM by_country
+WHERE avg_watch > (SELECT AVG(avg_watch_time_minutes) FROM `{table}`)
+"""
+
+[[cases]]
+id = "top3_genres_per_country"
+question = "For each country, find the top 3 favorite genres by number of users."
+sql = """
+WITH counts AS (
+  SELECT country, favorite_genre, COUNT(*) AS users
+  FROM `{table}`
+  GROUP BY country, favorite_genre
+)
+SELECT country, favorite_genre, users
+FROM counts
+QUALIFY ROW_NUMBER() OVER (PARTITION BY country ORDER BY users DESC, favorite_genre) <= 3
+"""
+
+[[cases]]
+id = "india_genres"
+question = "For users in India, how many users like each favorite genre?"
+sql = """
+SELECT favorite_genre, COUNT(*) AS users
+FROM `{table}`
+WHERE country = 'India'
+GROUP BY favorite_genre
+"""
+
+[[cases]]
+id = "genre_share"
+question = "What percentage of all users has each favorite genre? Round to 1 decimal place."
+sql = """
+SELECT favorite_genre, ROUND(100 * COUNT(*) / SUM(COUNT(*)) OVER (), 1) AS pct_users
+FROM `{table}`
+GROUP BY favorite_genre
+"""
+
+[[cases]]
+id = "churn_rate_overall"
+question = "What is the overall churn rate as a percentage?"
+sql = "SELECT ROUND(100 * COUNTIF(churned) / COUNT(*), 1) AS churn_rate_pct FROM `{table}`"
+
+[[cases]]
+id = "churn_by_plan"
+question = "What is the churn rate for each subscription type?"
+sql = """
+SELECT subscription_type, ROUND(100 * COUNTIF(churned) / COUNT(*), 1) AS churn_rate_pct
+FROM `{table}`
+GROUP BY subscription_type
+"""
+
+[[cases]]
+id = "revenue_by_country"
+question = "What is the total monthly revenue in each country?"
+sql = """
+SELECT country, ROUND(SUM(monthly_fee), 1) AS monthly_revenue
+FROM `{table}`
+GROUP BY country
+"""
+
+[[cases]]
+id = "completion_by_device"
+question = "What is the average completion rate for each primary device?"
+sql = """
+SELECT primary_device, ROUND(AVG(completion_rate), 1) AS avg_completion_rate
+FROM `{table}`
+GROUP BY primary_device
+"""
+
+[[cases]]
+id = "churn_by_age_group"
+question = "What is the churn rate for each age group?"
+sql = """
+SELECT
+  CASE
+    WHEN age BETWEEN 18 AND 24 THEN '18-24'
+    WHEN age BETWEEN 25 AND 34 THEN '25-34'
+    WHEN age BETWEEN 35 AND 44 THEN '35-44'
+    WHEN age BETWEEN 45 AND 54 THEN '45-54'
+    ELSE '55-64'
+  END AS age_group,
+  ROUND(100 * COUNTIF(churned) / COUNT(*), 1) AS churn_rate_pct
+FROM `{table}`
+GROUP BY age_group
+"""
+
+[[cases]]
+id = "inactive_churn"
+question = "Among users who have not logged in for more than 30 days, what is the churn rate?"
+sql = """
+SELECT ROUND(100 * COUNTIF(churned) / COUNT(*), 1) AS churn_rate_pct
+FROM `{table}`
+WHERE days_since_last_login > 30
+"""
