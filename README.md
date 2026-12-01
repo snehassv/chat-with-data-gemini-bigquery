@@ -4,6 +4,20 @@
 
 An AI analytics assistant: chat with a BigQuery table in plain English. Ask a question (and follow-ups like *"now only for India"*) and get a short answer, a chart, the data and the SQL that produced it.
 
+## Demo
+
+**Ask a question in plain English**: the answer comes with a chart and the data.
+
+![Answer with a stacked bar chart of the top 3 genres per country](docs/1-answer.png)
+
+**Ask a follow-up**: "now only for India" uses the earlier question as context.
+
+![Follow-up question answered for India only](docs/2-follow-up.png)
+
+**See the SQL Gemini wrote**: here a `ROW_NUMBER()` window function for "top 3 per country", plus rows, bytes scanned, time and attempts.
+
+![Generated BigQuery SQL with a window function](docs/3-sql.png)
+
 ## How it works
 
 ```text
@@ -140,6 +154,7 @@ chat-with-data-gemini-bigquery/
 ├── streamlit_app.py        # Streamlit chat app
 ├── app.py                  # Command-line app
 ├── data_dictionary.md      # Column meanings and business rules sent to Gemini
+├── docs/                   # Screenshots used in this README
 ├── evals/
 │   ├── cases.toml          # Evaluation questions + reference SQL
 │   ├── compare.py          # Compares app results with reference results
