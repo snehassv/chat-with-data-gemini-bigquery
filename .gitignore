@@ -216,4 +216,17 @@ data/netflix_full.csv
 Thumbs.db
 .vscode/
 .idea/
-*.json
+*.json!infra/schemas/*.json
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.terraform.lock.hcl.bak
+
+# Streamlit secrets and eval output
+.streamlit/secrets.toml
+evals/results.md
+infra/tfplan

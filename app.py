@@ -2,7 +2,7 @@
 
 Usage:
     python app.py
-    python app.py "Which country has the most users?"
+    python app.py "What was the total revenue in each year?"
 """
 
 import json
@@ -15,13 +15,13 @@ def main() -> int:
     """Ask one question, print the SQL, the first rows and a summary."""
     engine = ChatEngine(Settings.from_env())
 
-    print("Chat with Your Data")
+    print(f"Chat with Your Data · {engine.dataset.title}")
     question = " ".join(sys.argv[1:]).strip() or input("Ask a question about your data: ").strip()
     if not question:
         print("Please enter a question.")
         return 1
 
-    print("\nReading table schema...")
+    print("\nReading the table schemas...")
     try:
         result = engine.answer_question(question)
     except QueryFailedError as exc:
@@ -31,7 +31,8 @@ def main() -> int:
         return 1
 
     print(
-        f"{len(result.rows)} rows · scanned {format_bytes(result.bytes_processed)} · "
+        f"{len(result.rows)} rows · dry run estimate {format_bytes(result.estimated_bytes)} · "
+        f"scanned {format_bytes(result.bytes_processed)} · "
         f"{result.seconds:.1f}s · {len(result.attempts)} attempt(s)"
     )
 

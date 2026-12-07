@@ -5,7 +5,7 @@ on:
   pull_request:
 
 jobs:
-  build:
+  python:
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -25,7 +25,29 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Lint with pylint
-        run: pylint chat_engine.py app.py streamlit_app.py evals
+        run: pylint *.py evals
 
       - name: Run tests
         run: pytest -q
+
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: Check formatting
+        run: terraform fmt -check -recursive
+      - name: Validate
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t chat-with-data .
