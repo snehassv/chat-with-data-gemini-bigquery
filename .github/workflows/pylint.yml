@@ -2,7 +2,8 @@ name: Lint and test
 
 on:
   push:
-  pull_request:
+    branches: [main]   # after a merge
+  pull_request:        # while a PR is open (runs once, not twice)
 
 jobs:
   python:
