@@ -1,0 +1,15 @@
+.git
+.github
+.venv
+venv
+__pycache__
+.pytest_cache
+.env
+.streamlit/secrets.toml
+infra/.terraform
+infra/*.tfstate*
+infra/terraform.tfvars
+docs
+tests
+evals/results
+*.csv

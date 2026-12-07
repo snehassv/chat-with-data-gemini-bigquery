@@ -1,0 +1,6 @@
+[
+  {"name": "question_id", "type": "STRING", "mode": "REQUIRED", "description": "The question this feedback is about"},
+  {"name": "session_id", "type": "STRING", "mode": "NULLABLE", "description": "Browser session that gave it"},
+  {"name": "rated_at", "type": "TIMESTAMP", "mode": "REQUIRED", "description": "When the feedback was given (UTC)"},
+  {"name": "rating", "type": "STRING", "mode": "REQUIRED", "description": "up or down"}
+]

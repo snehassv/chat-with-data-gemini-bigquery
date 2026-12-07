@@ -1,0 +1,5 @@
+# Copy to terraform.tfvars (it is in .gitignore) and fill in.
+project_id = "your-gcp-project-id"
+
+# Optional: your own datasets the app may read, for example the Netflix table.
+# readable_datasets = ["raw"]

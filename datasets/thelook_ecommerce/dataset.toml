@@ -1,0 +1,29 @@
+# theLook eCommerce: a free BigQuery public dataset of a fictional clothing
+# store. Anyone with a Google Cloud project can query it; nothing to upload.
+title = "theLook eCommerce (BigQuery public dataset)"
+tables = [
+    "bigquery-public-data.thelook_ecommerce.orders",
+    "bigquery-public-data.thelook_ecommerce.order_items",
+    "bigquery-public-data.thelook_ecommerce.products",
+    "bigquery-public-data.thelook_ecommerce.users",
+]
+
+# Personal (PII) columns: hidden from Gemini and blocked by the SQL checker,
+# even through SELECT * or a whole-row reference.
+pii_columns = [
+    "users.first_name",
+    "users.last_name",
+    "users.email",
+    "users.street_address",
+    "users.postal_code",
+    "users.latitude",
+    "users.longitude",
+    "users.user_geom",
+]
+
+example_questions = [
+    "What was the total revenue in each year?",
+    "For each department, find the top 3 product categories by revenue in 2025.",
+    "Which countries had the most revenue in 2025?",
+    "What is the return rate for each product category?",
+]

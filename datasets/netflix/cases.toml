@@ -1,6 +1,6 @@
 # Evaluation questions with hand-written reference SQL.
-# {table} is replaced with TABLE_NAME from your .env.
-# Add more cases here; every case is run by:  python -m evals.run_eval
+# {table} is replaced with the full table name from dataset.toml.
+# Run with:  DATASET=netflix python -m evals.run_eval
 
 [[cases]]
 id = "user_count"

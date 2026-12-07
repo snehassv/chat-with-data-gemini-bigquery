@@ -1,0 +1,250 @@
+# Evaluation questions with hand-written reference SQL for theLook eCommerce.
+# {orders}, {order_items}, {products} and {users} are replaced with the full
+# table names from dataset.toml.
+# Run with:  python -m evals.run_eval
+#
+# `tags` say what each case tests:
+#   join        needs a join between tables
+#   rule        needs a business rule from the data dictionary
+#   window      needs a window function
+
+# ---------- one table, no special rules ----------
+
+[[cases]]
+id = "orders_by_status"
+question = "How many orders are there in each status?"
+tags = []
+sql = "SELECT status, COUNT(*) AS orders FROM `{orders}` GROUP BY status"
+
+[[cases]]
+id = "users_by_traffic_source"
+question = "How many customers came from each traffic source?"
+tags = []
+sql = "SELECT traffic_source, COUNT(*) AS customers FROM `{users}` GROUP BY traffic_source"
+
+[[cases]]
+id = "products_by_department"
+question = "How many products are in each department?"
+tags = []
+sql = "SELECT department, COUNT(*) AS products FROM `{products}` GROUP BY department"
+
+[[cases]]
+id = "avg_age_by_gender"
+question = "What is the average customer age for each gender? Round to 1 decimal place."
+tags = []
+sql = "SELECT gender, ROUND(AVG(age), 1) AS avg_age FROM `{users}` GROUP BY gender"
+
+[[cases]]
+id = "orders_per_year"
+question = "How many orders were placed in each year?"
+tags = []
+sql = """
+SELECT EXTRACT(YEAR FROM created_at) AS year, COUNT(*) AS orders
+FROM `{orders}`
+GROUP BY year
+"""
+
+[[cases]]
+id = "new_customers_per_year"
+question = "How many new customers signed up in each year?"
+tags = []
+sql = """
+SELECT EXTRACT(YEAR FROM created_at) AS year, COUNT(*) AS customers
+FROM `{users}`
+GROUP BY year
+"""
+
+[[cases]]
+id = "avg_items_per_order"
+question = "On average, how many items does an order have? Round to 2 decimal places."
+tags = []
+sql = "SELECT ROUND(AVG(num_of_item), 2) AS avg_items FROM `{orders}`"
+
+[[cases]]
+id = "repeat_customers"
+question = "How many customers have placed more than one order?"
+tags = []
+sql = """
+SELECT COUNT(*) AS customers
+FROM (
+  SELECT user_id FROM `{orders}` GROUP BY user_id HAVING COUNT(*) > 1
+)
+"""
+
+# ---------- needs data dictionary rules ----------
+
+[[cases]]
+id = "revenue_2025"
+question = "What was the total revenue in 2025? Round to 2 decimal places."
+tags = ["rule"]
+sql = """
+SELECT ROUND(SUM(sale_price), 2) AS revenue
+FROM `{order_items}`
+WHERE status NOT IN ('Cancelled', 'Returned')
+  AND EXTRACT(YEAR FROM created_at) = 2025
+"""
+
+[[cases]]
+id = "revenue_per_year"
+question = "What was the total revenue in each year? Round to 2 decimal places."
+tags = ["rule"]
+sql = """
+SELECT EXTRACT(YEAR FROM created_at) AS year, ROUND(SUM(sale_price), 2) AS revenue
+FROM `{order_items}`
+WHERE status NOT IN ('Cancelled', 'Returned')
+GROUP BY year
+"""
+
+[[cases]]
+id = "order_return_rate"
+question = "What percentage of orders are returned? Round to 1 decimal place."
+tags = ["rule"]
+sql = """
+SELECT ROUND(100 * COUNTIF(status = 'Returned') / COUNTIF(status IN ('Complete', 'Returned')), 1)
+  AS return_rate_pct
+FROM `{orders}`
+"""
+
+[[cases]]
+id = "avg_delivery_days_2025"
+question = "For orders placed in 2025, what is the average number of days from order to delivery? Round to 1 decimal place."
+tags = ["rule"]
+sql = """
+SELECT ROUND(AVG(DATE_DIFF(DATE(delivered_at), DATE(created_at), DAY)), 1) AS avg_delivery_days
+FROM `{orders}`
+WHERE delivered_at IS NOT NULL
+  AND EXTRACT(YEAR FROM created_at) = 2025
+"""
+
+[[cases]]
+id = "customers_by_country"
+question = "How many customers are there in each country?"
+tags = ["rule"]
+sql = """
+SELECT
+  CASE country WHEN 'Deutschland' THEN 'Germany' WHEN 'España' THEN 'Spain' ELSE country END
+    AS country,
+  COUNT(*) AS customers
+FROM `{users}`
+GROUP BY 1
+"""
+
+[[cases]]
+id = "aov_2025"
+question = "What was the average order value in 2025? Round to 2 decimal places."
+tags = ["rule"]
+sql = """
+SELECT ROUND(SUM(sale_price) / COUNT(DISTINCT order_id), 2) AS avg_order_value
+FROM `{order_items}`
+WHERE status NOT IN ('Cancelled', 'Returned')
+  AND EXTRACT(YEAR FROM created_at) = 2025
+"""
+
+# ---------- joins (most also need rules) ----------
+
+[[cases]]
+id = "revenue_by_department_2025"
+question = "What was the revenue for each department in 2025? Round to 2 decimal places."
+tags = ["join", "rule"]
+sql = """
+SELECT p.department, ROUND(SUM(oi.sale_price), 2) AS revenue
+FROM `{order_items}` AS oi
+JOIN `{products}` AS p ON p.id = oi.product_id
+WHERE oi.status NOT IN ('Cancelled', 'Returned')
+  AND EXTRACT(YEAR FROM oi.created_at) = 2025
+GROUP BY p.department
+"""
+
+[[cases]]
+id = "top5_categories_revenue_2024"
+question = "Which 5 product categories had the most revenue in 2024? Return the category and its revenue, rounded to 2 decimal places."
+tags = ["join", "rule"]
+sql = """
+SELECT p.category, ROUND(SUM(oi.sale_price), 2) AS revenue
+FROM `{order_items}` AS oi
+JOIN `{products}` AS p ON p.id = oi.product_id
+WHERE oi.status NOT IN ('Cancelled', 'Returned')
+  AND EXTRACT(YEAR FROM oi.created_at) = 2024
+GROUP BY p.category
+ORDER BY revenue DESC
+LIMIT 5
+"""
+
+[[cases]]
+id = "profit_by_department_2025"
+question = "What was the profit for each department in 2025? Round to 2 decimal places."
+tags = ["join", "rule"]
+sql = """
+SELECT p.department, ROUND(SUM(oi.sale_price - p.cost), 2) AS profit
+FROM `{order_items}` AS oi
+JOIN `{products}` AS p ON p.id = oi.product_id
+WHERE oi.status NOT IN ('Cancelled', 'Returned')
+  AND EXTRACT(YEAR FROM oi.created_at) = 2025
+GROUP BY p.department
+"""
+
+[[cases]]
+id = "revenue_by_country_2025"
+question = "What was the revenue from each customer country in 2025? Round to 2 decimal places."
+tags = ["join", "rule"]
+sql = """
+SELECT
+  CASE u.country WHEN 'Deutschland' THEN 'Germany' WHEN 'España' THEN 'Spain' ELSE u.country END
+    AS country,
+  ROUND(SUM(oi.sale_price), 2) AS revenue
+FROM `{order_items}` AS oi
+JOIN `{users}` AS u ON u.id = oi.user_id
+WHERE oi.status NOT IN ('Cancelled', 'Returned')
+  AND EXTRACT(YEAR FROM oi.created_at) = 2025
+GROUP BY 1
+"""
+
+[[cases]]
+id = "return_rate_by_department"
+question = "What is the return rate for each department? Round to 1 decimal place."
+tags = ["join", "rule"]
+sql = """
+SELECT
+  p.department,
+  ROUND(100 * COUNTIF(oi.status = 'Returned') / COUNTIF(oi.status IN ('Complete', 'Returned')), 1)
+    AS return_rate_pct
+FROM `{order_items}` AS oi
+JOIN `{products}` AS p ON p.id = oi.product_id
+GROUP BY p.department
+"""
+
+[[cases]]
+id = "customers_without_orders"
+question = "How many customers have never placed an order?"
+tags = ["join"]
+sql = """
+SELECT COUNT(*) AS customers
+FROM `{users}` AS u
+WHERE NOT EXISTS (SELECT 1 FROM `{orders}` AS o WHERE o.user_id = u.id)
+"""
+
+[[cases]]
+id = "orders_by_traffic_source_2025"
+question = "How many orders were placed in 2025 by customers from each traffic source?"
+tags = ["join"]
+sql = """
+SELECT u.traffic_source, COUNT(*) AS orders
+FROM `{orders}` AS o
+JOIN `{users}` AS u ON u.id = o.user_id
+WHERE EXTRACT(YEAR FROM o.created_at) = 2025
+GROUP BY u.traffic_source
+"""
+
+[[cases]]
+id = "top3_categories_per_department_2025"
+question = "For each department, find the top 3 product categories by revenue in 2025. Round revenue to 2 decimal places."
+tags = ["join", "rule", "window"]
+sql = """
+SELECT p.department, p.category, ROUND(SUM(oi.sale_price), 2) AS revenue
+FROM `{order_items}` AS oi
+JOIN `{products}` AS p ON p.id = oi.product_id
+WHERE oi.status NOT IN ('Cancelled', 'Returned')
+  AND EXTRACT(YEAR FROM oi.created_at) = 2025
+GROUP BY p.department, p.category
+QUALIFY ROW_NUMBER() OVER (PARTITION BY p.department ORDER BY revenue DESC) <= 3
+"""

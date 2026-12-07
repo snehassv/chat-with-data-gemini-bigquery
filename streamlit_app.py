@@ -7,35 +7,23 @@ Run with:
 import pandas as pd
 import streamlit as st
 
-from chat_engine import ChatEngine, QueryFailedError, Settings, Turn, format_bytes, pick_chart
-
-st.set_page_config(page_title="Chat with Your Data", layout="wide")
-
-EXAMPLE_QUESTIONS = [
-    "For each country, find the top 3 genres by number of users.",
-    "What is the churn rate for each subscription type?",
-    "Which primary device has the highest average completion rate?",
-    "What is the churn rate for each age group?",
-]
-
-
-@st.cache_resource
-def get_engine() -> ChatEngine:
-    """Create the Gemini and BigQuery clients once per session."""
-    return ChatEngine(Settings.from_env())
+from chat_engine import ChatEngine, QueryFailedError, Turn, format_bytes, pick_chart
+from query_log import new_id, question_record
+from ui_shared import get_engine, get_logger, get_settings, stop_with_setup_error, take_daily_question
+from usage_page import usage_page
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_schema(table_name: str) -> str:
-    """Cache the table schema for 10 minutes so each question is faster."""
-    del table_name  # only used as the cache key
-    return get_engine().get_table_schema()
+def get_schema(dataset_name: str) -> str:
+    """Cache the table schemas for 10 minutes so each question is faster."""
+    del dataset_name  # only used as the cache key
+    return get_engine().get_schema()
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_columns(table_name: str):
-    """Column names and types for the sidebar."""
-    del table_name
+def get_columns(dataset_name: str):
+    """Table, column, type and personal flag, for the sidebar."""
+    del dataset_name
     return get_engine().list_columns()
 
 
@@ -60,12 +48,21 @@ def show_chart(df: pd.DataFrame, rows) -> None:
         st.bar_chart(df, x=spec.x, y=spec.y, color=spec.color, stack=spec.stack, height=320)
 
 
+def save_feedback(question_id: str) -> None:
+    """Called when a thumbs button is clicked: log it to BigQuery."""
+    value = st.session_state.get(f"fb-{question_id}")
+    logger = get_logger()
+    if logger is not None and value is not None:
+        logger.log_feedback(question_id, st.session_state.session_id, "up" if value == 1 else "down")
+
+
 def show_answer(turn: dict) -> None:
-    """Render one assistant answer: summary, chart, table, stats and SQL."""
+    """Render one assistant answer: summary, chart, table, stats, SQL and feedback."""
     if turn.get("error"):
         st.error(turn["error"])
-        with st.expander("What was tried"):
-            show_attempts(turn["attempts"])
+        if turn.get("attempts"):
+            with st.expander("What was tried"):
+                show_attempts(turn["attempts"])
         return
 
     result = turn["result"]
@@ -84,53 +81,73 @@ def show_answer(turn: dict) -> None:
         )
 
     tries = len(result.attempts)
+    scanned = "from cache" if result.cache_hit else f"scanned {format_bytes(result.bytes_processed)}"
     st.caption(
-        f"{len(result.rows)} rows · scanned {format_bytes(result.bytes_processed)} · "
-        f"{result.seconds:.1f}s · {tries} attempt{'s' if tries > 1 else ''}"
+        f"{len(result.rows)} rows · dry run estimate {format_bytes(result.estimated_bytes)} · "
+        f"{scanned} · {result.seconds:.1f}s · {tries} attempt{'s' if tries > 1 else ''}"
     )
     with st.expander("Show generated SQL"):
         st.code(result.sql, language="sql")
         if tries > 1:
             st.markdown("**Earlier attempts**")
             show_attempts(result.attempts[:-1])
+    if get_logger() is not None:
+        st.feedback("thumbs", key=f"fb-{turn['id']}", on_change=save_feedback, args=(turn["id"],))
 
 
 def answer(engine: ChatEngine, question: str) -> dict:
-    """Run one question, using earlier answers so follow-ups work."""
+    """Run one question, using earlier answers so follow-ups work, and log it."""
     history = [Turn(t["question"], t["result"].sql) for t in st.session_state.turns if t.get("result")]
-    turn = {"id": len(st.session_state.turns), "question": question}
+    turn = {"id": new_id(), "question": question}
+    result, error = None, None
     try:
-        schema = get_schema(engine.table_name)
+        schema = get_schema(engine.dataset.name)
         result = engine.answer_question(question, schema=schema, history=history)
         turn["result"] = result
         turn["summary"] = engine.summarize(question, result.rows, history)
     except QueryFailedError as exc:
+        error = exc
         turn["error"] = str(exc)
         turn["attempts"] = exc.attempts
     except Exception as exc:  # pylint: disable=broad-exception-caught
         # Show any setup or connection problem in the app instead of a stack trace.
+        error = exc
         turn["error"] = f"Something went wrong: {exc}"
         turn["attempts"] = []
+
+    logger = get_logger()
+    if logger is not None:
+        logger.log_question(question_record(
+            question_id=turn["id"], session_id=st.session_state.session_id,
+            dataset=engine.dataset.name, model=engine.settings.model_name,
+            question=question, result=result, error=error,
+        ))
     return turn
 
 
 def sidebar(engine: ChatEngine) -> None:
-    """Table info, example questions and a button to start over."""
+    """Tables and columns, example questions and a button to start over."""
     with st.sidebar:
         st.header("Your data")
-        st.caption(f"`{engine.table_name}`")
+        st.caption(engine.dataset.title)
         try:
-            columns = get_columns(engine.table_name)
-            st.dataframe(
-                pd.DataFrame(columns, columns=["column", "type", "description"])[["column", "type"]],
-                hide_index=True,
-                width="stretch",
+            columns = pd.DataFrame(
+                get_columns(engine.dataset.name), columns=["table", "column", "type", "personal"]
             )
+            for table, group in columns.groupby("table", sort=False):
+                with st.expander(f"`{table}` · {len(group)} columns"):
+                    shown = group.assign(
+                        column=group["column"] + group["personal"].map({True: " 🔒", False: ""})
+                    )
+                    st.dataframe(shown[["column", "type"]], hide_index=True, width="stretch")
+            if columns["personal"].any():
+                st.caption("🔒 Personal data: hidden from Gemini and blocked in SQL.")
         except Exception as exc:  # pylint: disable=broad-exception-caught
             st.warning(f"Could not read columns: {exc}")
+        st.caption(f"Each query may scan at most {format_bytes(engine.settings.max_bytes_billed)}.")
 
         st.header("Try asking")
-        for example in EXAMPLE_QUESTIONS:
+        for example in engine.dataset.example_questions:
             if st.button(example, width="stretch"):
                 st.session_state.pending = example
 
@@ -140,27 +157,30 @@ def sidebar(engine: ChatEngine) -> None:
             st.rerun()
 
 
-def main() -> None:
+def limit_message() -> str:
+    """Why no more questions can be asked right now, or '' if they can."""
+    per_session = get_settings().max_questions_per_session
+    if per_session and len(st.session_state.turns) >= per_session:
+        return (f"This demo allows {per_session} questions per visit. "
+                "Clone the repo to run it with your own Gemini key.")
+    return ""
+
+
+def chat_page() -> None:
     """Draw the chat and answer new questions."""
     st.title("Chat with Your Data")
-    st.write("Ask a question in plain English. Gemini writes the SQL, BigQuery runs it, "
-             "and you get a short answer, a chart and the data. Ask follow-up questions "
-             "like *\"now only for India\"*.")
+    st.write("Ask a question in plain English. Gemini writes the SQL, it's checked for "
+             "safety and cost, BigQuery runs it, and you get a short answer, a chart and the "
+             "data. Ask follow-up questions like *\"now only for 2025\"*.")
 
     try:
         engine = get_engine()
-    except ValueError as exc:  # missing settings in .env
-        st.error(str(exc))
-        st.stop()
     except Exception as exc:  # pylint: disable=broad-exception-caught
-        # Usually Google Cloud login is missing; show how to fix it.
-        st.error(
-            f"Could not connect to Google Cloud: {exc}\n\n"
-            "Run `gcloud auth application-default login` and restart the app."
-        )
-        st.stop()
+        stop_with_setup_error(exc)
+        return
 
     st.session_state.setdefault("turns", [])
+    st.session_state.setdefault("session_id", new_id())
     sidebar(engine)
 
     for turn in st.session_state.turns:
@@ -169,16 +189,36 @@ def main() -> None:
         with st.chat_message("assistant"):
             show_answer(turn)
 
-    question = st.chat_input("Ask a question about your data")
+    blocked = limit_message()
+    question = st.chat_input(blocked or "Ask a question about your data", disabled=bool(blocked))
     question = question or st.session_state.pop("pending", None)
+    if blocked:
+        st.info(blocked)
+        return
     if question:
         with st.chat_message("user"):
             st.markdown(question)
         with st.chat_message("assistant"):
-            with st.spinner("Writing and running the SQL..."):
+            if not take_daily_question():
+                st.warning("This demo has reached its question limit for today. Please try "
+                           "again tomorrow, or clone the repo and run it yourself.")
+                return
+            with st.spinner("Writing, checking and running the SQL..."):
                 turn = answer(engine, question)
             show_answer(turn)
         st.session_state.turns.append(turn)
+
+
+def main() -> None:
+    """Two pages: the chat, and usage stats from the query log."""
+    st.set_page_config(page_title="Chat with Your Data", layout="wide")
+    pages = [st.Page(chat_page, title="Chat", icon="💬", default=True)]
+    try:
+        if get_settings().query_log_dataset:
+            pages.append(st.Page(usage_page, title="Usage", icon="📊", url_path="usage"))
+    except ValueError:
+        pass  # missing settings: the chat page shows the message
+    st.navigation(pages).run()
 
 
 main()

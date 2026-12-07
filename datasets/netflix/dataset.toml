@@ -1,0 +1,14 @@
+# Netflix user behavior (Kaggle), one table you upload to your own project.
+# {project} is replaced with BQ_PROJECT_ID from .env.
+title = "Netflix user behavior (Kaggle)"
+tables = ["{project}.raw.netflix_user_behavior"]
+
+# No personal columns in this dataset.
+pii_columns = []
+
+example_questions = [
+    "For each country, find the top 3 genres by number of users.",
+    "What is the churn rate for each subscription type?",
+    "Which primary device has the highest average completion rate?",
+    "What is the churn rate for each age group?",
+]

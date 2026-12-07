@@ -1,0 +1,19 @@
+[
+  {"name": "question_id", "type": "STRING", "mode": "REQUIRED", "description": "Unique id of this question"},
+  {"name": "session_id", "type": "STRING", "mode": "NULLABLE", "description": "Browser session that asked it"},
+  {"name": "asked_at", "type": "TIMESTAMP", "mode": "REQUIRED", "description": "When the question was asked (UTC)"},
+  {"name": "dataset", "type": "STRING", "mode": "NULLABLE", "description": "Dataset folder name, for example thelook_ecommerce"},
+  {"name": "model", "type": "STRING", "mode": "NULLABLE", "description": "Gemini model that wrote the SQL"},
+  {"name": "question", "type": "STRING", "mode": "NULLABLE", "description": "The question in plain English"},
+  {"name": "final_sql", "type": "STRING", "mode": "NULLABLE", "description": "The last SQL tried (the one that worked, if any)"},
+  {"name": "succeeded", "type": "BOOLEAN", "mode": "NULLABLE", "description": "True if a query ran and returned results"},
+  {"name": "error_type", "type": "STRING", "mode": "NULLABLE", "description": "unsafe, personal_data, cost_limit, invalid_sql, query_error or model_daily_limit"},
+  {"name": "error", "type": "STRING", "mode": "NULLABLE", "description": "Last error message, cut to 1,000 characters"},
+  {"name": "attempts", "type": "INTEGER", "mode": "NULLABLE", "description": "How many SQL attempts were made"},
+  {"name": "result_rows", "type": "INTEGER", "mode": "NULLABLE", "description": "Rows returned"},
+  {"name": "estimated_bytes", "type": "INTEGER", "mode": "NULLABLE", "description": "Bytes the dry run said the query would scan"},
+  {"name": "bytes_processed", "type": "INTEGER", "mode": "NULLABLE", "description": "Bytes the query scanned"},
+  {"name": "bytes_billed", "type": "INTEGER", "mode": "NULLABLE", "description": "Bytes billed (0 when the result came from cache)"},
+  {"name": "cache_hit", "type": "BOOLEAN", "mode": "NULLABLE", "description": "True if BigQuery answered from its cache"},
+  {"name": "seconds", "type": "FLOAT", "mode": "NULLABLE", "description": "Time from question to result, in seconds"}
+]
