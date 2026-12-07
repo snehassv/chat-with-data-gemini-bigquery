@@ -2,6 +2,8 @@
 
 [![Lint and test](https://github.com/snehassv/chat-with-data-gemini-bigquery/actions/workflows/pylint.yml/badge.svg)](https://github.com/snehassv/chat-with-data-gemini-bigquery/actions/workflows/pylint.yml)
 
+**▶ Live demo: [chat-with-data-gemini-bigquery.streamlit.app](https://chat-with-data-gemini-bigquery.streamlit.app/)** (10 questions per visit)
+
 Ask questions about a BigQuery dataset in plain English and get a short answer, a chart, the data and the SQL. Gemini writes the SQL. Before anything runs, a SQL parser checks that it is safe and private, and a BigQuery dry run checks its cost. Every question is logged to BigQuery so accuracy and cost can be tracked over time.
 
 ## The problem
@@ -151,6 +153,8 @@ docker run --rm -p 8080:8080 --env-file .env \
 ```
 
 ### Deploy to Streamlit Community Cloud (free)
+
+The [live demo](https://chat-with-data-gemini-bigquery.streamlit.app/) runs this way.
 
 1. In Google Cloud, create a JSON key for the `chat-with-data-app` service account (IAM → Service accounts → Keys).
 2. On [share.streamlit.io](https://share.streamlit.io), create an app from this repo with `streamlit_app.py` as the main file.

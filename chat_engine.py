@@ -145,7 +145,8 @@ class Settings:
         missing = [name for name, value in required.items() if not value]
         if missing:
             raise ValueError(
-                f"Missing {', '.join(missing)}. Copy .env.example to .env and fill it in."
+                f"Missing {', '.join(missing)}. Copy .env.example to .env and fill it in "
+                "(on Streamlit Community Cloud, add it in the app's Settings -> Secrets)."
             )
         return cls(
             model_api_key=required["MODEL_API_KEY"],
